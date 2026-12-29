@@ -1,4 +1,3 @@
-
 import csv, io, re
 from PIL import Image, ImageOps
 import pytesseract
@@ -7,7 +6,7 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="Nicki's Pokémon Bargain Hunter", page_icon="🎴")
-st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4</p></div>',unsafe_allow_html=True)
+st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4.1</p></div>',unsafe_allow_html=True)
 st.info('NEW: Upload screenshots, inspect OCR clues and confirm card matches. Bundle estimates are provisional. No automatic Vinted monitoring.')
 if 'watchlist' not in st.session_state: st.session_state.watchlist=[]
 if 'selected' not in st.session_state: st.session_state.selected=None
@@ -17,7 +16,7 @@ def search_cards(q):
     r=requests.get('https://api.tcgdex.net/v2/en/cards',params={'name':q},timeout=12);r.raise_for_status()
     data=r.json()
     if not isinstance(data,list): raise ValueError('Unexpected response')
-    return [c for c in data if isinstance(c,dict) and c.get('id')][:80]
+    return [c for c in data if isinstance(c,dict) and c.get('id')]
 @st.cache_data(ttl=3600)
 def get_card(cid):
     r=requests.get('https://api.tcgdex.net/v2/en/cards/'+cid,timeout=12);r.raise_for_status()
@@ -45,19 +44,38 @@ if photos:
                 if st.button('🔍 Find possible matches',key=f'ocr_search_{i}'):
                     if len(name_hint.strip())<2: st.warning('Enter a card name of at least two characters.')
                     else:
-                        try: st.session_state[f'photo_matches_{i}']=search_cards(name_hint.strip())[:50]
+                        try: st.session_state[f'photo_matches_{i}']=search_cards(name_hint.strip())
                         except (requests.RequestException,ValueError): st.error('Catalogue unavailable; try again later.')
                 choices=st.session_state.get(f'photo_matches_{i}',[])
                 if choices:
-                    labels={f"{c.get('name','?')} · #{c.get('localId','?')} · {c['id']}":c['id'] for c in choices}
-                    picked=st.selectbox('Confirm the exact card printing',list(labels),index=None,key=f'photo_choice_{i}')
-                    if picked and st.button('➕ Add confirmed match to bundle',key=f'add_bundle_{i}'):
-                        try:
-                            detail=get_card(labels[picked]);cm=(detail.get('pricing') or {}).get('cardmarket') or {}
-                            eur=next((float(cm[k]) for k in ('avg30','trend','avg7','avg') if isinstance(cm.get(k),(int,float)) and cm[k]>0),None)
-                            st.session_state.bundle.append({'name':detail.get('name','Unknown'),'id':detail.get('id',''), 'set':(detail.get('set') or {}).get('name',''), 'eur':eur})
-                            st.success('Added. Check the bundle estimate below.')
-                        except (requests.RequestException,ValueError): st.error('Could not load card details.')
+                    st.caption(f'{len(choices)} catalogue matches found. Narrow by card number or set, or browse in pages.')
+                    number_filter=st.text_input('Card number (optional, e.g. 223)',key=f'number_{i}')
+                    set_filter=st.text_input('Catalogue set ID (optional, e.g. sv03)',key=f'set_{i}',placeholder='e.g. sv03')
+                    filtered=choices
+                    if number_filter.strip():
+                        filtered=[c for c in filtered if number_filter.strip().lower() in str(c.get('localId','')).lower()]
+                    if set_filter.strip():
+                        sf=set_filter.strip().lower()
+                        filtered=[c for c in filtered if sf in c.get('id','').lower().split('-')[0]]
+                    if filtered:
+                        page_count=(len(filtered)+19)//20
+                        page=st.number_input('Results page',min_value=1,max_value=page_count,value=1,step=1,key=f'page_{i}')
+                        page_cards=filtered[(page-1)*20:page*20]
+                        labels={f"{c.get('name','?')} · #{c.get('localId','?')} · {c['id']}":c['id'] for c in page_cards}
+                        picked=st.selectbox('Choose a possible card',list(labels),index=None,key=f'photo_choice_{i}')
+                        if picked:
+                            try:
+                                preview=get_card(labels[picked])
+                                st.write('**Set:**',(preview.get('set') or {}).get('name','Unknown'))
+                                image=preview.get('image')
+                                if image and image.startswith('https://'): st.image(image+'/low.webp',width=200)
+                                if st.button('✅ Confirm and add to bundle',key=f'add_bundle_{i}'):
+                                    cm=(preview.get('pricing') or {}).get('cardmarket') or {}
+                                    eur=next((float(cm[k]) for k in ('avg30','trend','avg7','avg') if isinstance(cm.get(k),(int,float)) and cm[k]>0),None)
+                                    st.session_state.bundle.append({'name':preview.get('name','Unknown'),'id':preview.get('id',''),'set':(preview.get('set') or {}).get('name',''),'eur':eur})
+                                    st.success('Added to bundle estimate.')
+                            except (requests.RequestException,ValueError): st.error('Could not load card preview.')
+                    else: st.warning('No cards match those filters. Clear or adjust them.')
             except Exception as e:
                 st.error('Could not read this image. Try a clear JPG or PNG, ideally cropped to one card.')
 st.subheader('💎 Bundle estimate')
@@ -91,6 +109,7 @@ if st.button('🔍 Search cards',use_container_width=True):
 matches=st.session_state.get('matches',[])
 if matches:
     labels={f"{c.get('name','?')} · #{c.get('localId','?')} · {c['id']}":c['id'] for c in matches}
+    st.caption(f'{len(labels)} matches. Use the search field inside the dropdown to narrow results.')
     choice=st.selectbox('Choose the exact card printing',list(labels),index=None)
     if choice and st.button('🎴 Show card',use_container_width=True):
         try: st.session_state.selected=get_card(labels[choice])
