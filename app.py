@@ -1,4 +1,4 @@
-import csv, io, re
+import csv, io, re, hmac
 from PIL import Image, ImageOps
 import pytesseract
 from urllib.parse import urlparse
@@ -6,7 +6,7 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="Nicki's Pokémon Bargain Hunter", page_icon="🎴")
-st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4.3</p></div>',unsafe_allow_html=True)
+st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 5 (Telegram test)</p></div>',unsafe_allow_html=True)
 st.info('NEW: Upload screenshots, inspect OCR clues and confirm card matches. Bundle estimates are provisional. No automatic Vinted monitoring.')
 if 'watchlist' not in st.session_state: st.session_state.watchlist=[]
 if 'selected' not in st.session_state: st.session_state.selected=None
@@ -230,4 +230,39 @@ if st.session_state.watchlist:
     out=io.StringIO();writer=csv.DictWriter(out,fieldnames=list(st.session_state.watchlist[0]));writer.writeheader();writer.writerows(st.session_state.watchlist)
     st.download_button('⬇️ Download watchlist',out.getvalue().encode('utf-8-sig'),'pokemon_watchlist.csv','text/csv')
 else: st.caption('No saved cards yet. Watchlist is temporary.')
+st.divider()
+st.subheader('🔔 Telegram alerts: secure connection test')
+st.caption('This section sends test messages only. No scheduled monitoring or automatic alerts are running yet.')
+try:
+    token=str(st.secrets.get('TELEGRAM_BOT_TOKEN','')).strip()
+    admin_pin=str(st.secrets.get('ADMIN_PIN','')).strip()
+    chat_id=str(st.secrets.get('TELEGRAM_CHAT_ID','')).strip()
+except Exception:
+    token=admin_pin=chat_id=''
+if not token or not admin_pin:
+    st.info('To enable Telegram testing, add TELEGRAM_BOT_TOKEN and ADMIN_PIN in Streamlit Cloud → App settings → Secrets. Never put them in GitHub.')
+else:
+    entered=st.text_input('Private admin PIN',type='password',key='admin_pin_input')
+    if entered and hmac.compare_digest(entered,admin_pin):
+        st.success('Admin access granted for this session.')
+        if st.button('🔎 Find my Telegram chat ID'):
+            try:
+                response=requests.get(f'https://api.telegram.org/bot{token}/getUpdates',params={'limit':20,'timeout':0},timeout=12)
+                response.raise_for_status();payload=response.json()
+                updates=payload.get('result',[]) if payload.get('ok') else []
+                private_ids=sorted({str(m['chat']['id']) for u in updates for m in [u.get('message') or {}] if m.get('chat',{}).get('type')=='private' and m.get('chat',{}).get('id') is not None})
+                if private_ids: st.write('Private chat ID(s) found:',', '.join(private_ids));st.caption('Use your own ID in Streamlit Secrets as TELEGRAM_CHAT_ID. Do not post it publicly.')
+                else: st.warning('No private messages found. Open your bot in Telegram, tap Start, send a new message, then try again. getUpdates may not work if a webhook is configured.')
+            except (requests.RequestException,ValueError): st.error('Telegram could not be reached. Check your token and try again.')
+        if not chat_id: st.info('After finding your chat ID, add TELEGRAM_CHAT_ID to Streamlit Secrets, save and reload the app.')
+        else:
+            if st.button('📨 Send test bargain alert',use_container_width=True):
+                text='🎴 Pokémon Bargain Hunter\n✅ Telegram connection successful!\nThis is a test, not a real Vinted listing.\n🔥 Future exceptional bargains: instant alerts.\n💚 Other good finds: planned daily 8 pm UK roundup.'
+                try:
+                    response=requests.post(f'https://api.telegram.org/bot{token}/sendMessage',json={'chat_id':chat_id,'text':text},timeout=12)
+                    response.raise_for_status();result=response.json()
+                    if result.get('ok'): st.success('Test alert sent! Check Telegram on your iPhone.')
+                    else: st.error('Telegram rejected the message. Check the chat ID and that you started the bot.')
+                except (requests.RequestException,ValueError): st.error('Message could not be sent. Check the chat ID, token and bot conversation.')
+    elif entered: st.error('Incorrect admin PIN.')
 st.caption('Unofficial fan-made tool. Not affiliated with Pokémon, TCGdex or Vinted.')
