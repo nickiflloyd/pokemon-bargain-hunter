@@ -1,13 +1,17 @@
-import csv, io
+
+import csv, io, re
+from PIL import Image, ImageOps
+import pytesseract
 from urllib.parse import urlparse
 import requests
 import streamlit as st
 
 st.set_page_config(page_title="Nicki's Pokémon Bargain Hunter", page_icon="🎴")
-st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 3</p></div>',unsafe_allow_html=True)
-st.info('NEW: Cardmarket price guides in EUR, optional GBP conversion and automatic bargain scoring. No Vinted monitoring or alerts yet.')
+st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4</p></div>',unsafe_allow_html=True)
+st.info('NEW: Upload screenshots, inspect OCR clues and confirm card matches. Bundle estimates are provisional. No automatic Vinted monitoring.')
 if 'watchlist' not in st.session_state: st.session_state.watchlist=[]
 if 'selected' not in st.session_state: st.session_state.selected=None
+if 'bundle' not in st.session_state: st.session_state.bundle=[]
 @st.cache_data(ttl=3600)
 def search_cards(q):
     r=requests.get('https://api.tcgdex.net/v2/en/cards',params={'name':q},timeout=12);r.raise_for_status()
@@ -18,6 +22,64 @@ def search_cards(q):
 def get_card(cid):
     r=requests.get('https://api.tcgdex.net/v2/en/cards/'+cid,timeout=12);r.raise_for_status()
     return r.json()
+st.subheader('📸 Photo Checker & 💎 Hidden Gem Investigator')
+st.caption('Upload a clear photo of one card, or several screenshots from a bundle. OCR reads visible text; it does not authenticate cards or reliably identify every card in a group photo.')
+photos=st.file_uploader('Upload card photos or Vinted screenshots',type=['png','jpg','jpeg','webp'],accept_multiple_files=True,help='Best results: one card per image, front-facing and sharp. For bundles, crop individual cards before uploading.')
+if photos:
+    if len(photos)>10: st.warning('Only the first 10 images are processed at once.')
+    for i,photo in enumerate(photos[:10]):
+        with st.expander(f'📷 Image {i+1}: {photo.name}',expanded=(i==0)):
+            try:
+                img=Image.open(photo).convert('RGB')
+                img.thumbnail((1200,1200))
+                st.image(img,use_container_width=True)
+                grey=ImageOps.autocontrast(ImageOps.grayscale(img))
+                raw=pytesseract.image_to_string(grey,config='--psm 11')
+                lines=[x.strip() for x in raw.splitlines() if x.strip()]
+                st.caption('Text clues detected by OCR (may contain mistakes):')
+                st.code('\n'.join(lines[:14]) if lines else 'No readable text detected')
+                nums=re.findall(r'(?<!\d)([A-Za-z]{0,3}\d{1,3})\s*/\s*([A-Za-z]{0,3}\d{1,3})(?!\d)',raw)
+                if nums: st.write('Possible collector number:',', '.join(a+'/'+b for a,b in nums[:5]))
+                suggested=next((line for line in lines if re.fullmatch(r'[A-Za-z][A-Za-z .\-]{2,35}',line) and line.lower() not in ('pokemon','trainer','basic','stage','energy')), '')
+                name_hint=st.text_input('Card name to investigate (edit OCR suggestion)',value=suggested,key=f'hint_{i}')
+                if st.button('🔍 Find possible matches',key=f'ocr_search_{i}'):
+                    if len(name_hint.strip())<2: st.warning('Enter a card name of at least two characters.')
+                    else:
+                        try: st.session_state[f'photo_matches_{i}']=search_cards(name_hint.strip())[:50]
+                        except (requests.RequestException,ValueError): st.error('Catalogue unavailable; try again later.')
+                choices=st.session_state.get(f'photo_matches_{i}',[])
+                if choices:
+                    labels={f"{c.get('name','?')} · #{c.get('localId','?')} · {c['id']}":c['id'] for c in choices}
+                    picked=st.selectbox('Confirm the exact card printing',list(labels),index=None,key=f'photo_choice_{i}')
+                    if picked and st.button('➕ Add confirmed match to bundle',key=f'add_bundle_{i}'):
+                        try:
+                            detail=get_card(labels[picked]);cm=(detail.get('pricing') or {}).get('cardmarket') or {}
+                            eur=next((float(cm[k]) for k in ('avg30','trend','avg7','avg') if isinstance(cm.get(k),(int,float)) and cm[k]>0),None)
+                            st.session_state.bundle.append({'name':detail.get('name','Unknown'),'id':detail.get('id',''), 'set':(detail.get('set') or {}).get('name',''), 'eur':eur})
+                            st.success('Added. Check the bundle estimate below.')
+                        except (requests.RequestException,ValueError): st.error('Could not load card details.')
+            except Exception as e:
+                st.error('Could not read this image. Try a clear JPG or PNG, ideally cropped to one card.')
+st.subheader('💎 Bundle estimate')
+if st.session_state.bundle:
+    bundle_fx=st.number_input('EUR to GBP rate for bundle',min_value=0.01,max_value=2.0,value=0.85,step=0.01,key='bundle_fx',help='Illustrative default, not live FX. Enter a current rate.')
+    bundle_cost=st.number_input('Bundle total purchase cost (£), including fees and postage',min_value=0.,value=20.,step=1.)
+    subtotal=0.;missing=0
+    for j,item in enumerate(st.session_state.bundle):
+        if item['eur'] is None:
+            st.write(f"{j+1}. {item['name']} ({item['set']}) · price unavailable")
+            missing+=1
+        else:
+            val=round(item['eur']*bundle_fx,2);subtotal+=val
+            st.write(f"{j+1}. {item['name']} ({item['set']}) · indicative £{val:.2f}")
+    st.metric('Known-card guide subtotal',f'£{subtotal:.2f}')
+    if missing: st.warning(f'{missing} card(s) have no suitable Cardmarket guide. This is a partial estimate, not a full bundle valuation.')
+    else:
+        st.metric('Guide subtotal less bundle cost',f'£{subtotal-bundle_cost:.2f}')
+    st.caption('Uses standard Cardmarket reference values only; holo, condition and language may differ. Do not buy on this estimate alone.')
+    if st.button('🗑️ Clear bundle'): st.session_state.bundle=[];st.rerun()
+else: st.caption('Confirm and add cards from your uploaded photos to build a provisional bundle estimate.')
+st.divider()
 st.subheader('🔎 Find a Pokémon card')
 q=st.text_input('Pokémon or card name',placeholder='Charizard, Pikachu, Umbreon...')
 if st.button('🔍 Search cards',use_container_width=True):
