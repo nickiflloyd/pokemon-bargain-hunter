@@ -6,7 +6,7 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="Nicki's Pokémon Bargain Hunter", page_icon="🎴")
-st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4.1</p></div>',unsafe_allow_html=True)
+st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4.2</p></div>',unsafe_allow_html=True)
 st.info('NEW: Upload screenshots, inspect OCR clues and confirm card matches. Bundle estimates are provisional. No automatic Vinted monitoring.')
 if 'watchlist' not in st.session_state: st.session_state.watchlist=[]
 if 'selected' not in st.session_state: st.session_state.selected=None
@@ -42,6 +42,7 @@ if photos:
                 suggested=next((line for line in lines if re.fullmatch(r'[A-Za-z][A-Za-z .\-]{2,35}',line) and line.lower() not in ('pokemon','trainer','basic','stage','energy')), '')
                 name_hint=st.text_input('Card name to investigate (edit OCR suggestion)',value=suggested,key=f'hint_{i}')
                 if st.button('🔍 Find possible matches',key=f'ocr_search_{i}'):
+                    st.session_state.pop(f'photo_selected_{i}',None)
                     if len(name_hint.strip())<2: st.warning('Enter a card name of at least two characters.')
                     else:
                         try: st.session_state[f'photo_matches_{i}']=search_cards(name_hint.strip())
@@ -58,23 +59,32 @@ if photos:
                         sf=set_filter.strip().lower()
                         filtered=[c for c in filtered if sf in c.get('id','').lower().split('-')[0]]
                     if filtered:
-                        page_count=(len(filtered)+19)//20
-                        page=st.number_input('Results page',min_value=1,max_value=page_count,value=1,step=1,key=f'page_{i}')
-                        page_cards=filtered[(page-1)*20:page*20]
-                        labels={f"{c.get('name','?')} · #{c.get('localId','?')} · {c['id']}":c['id'] for c in page_cards}
-                        picked=st.selectbox('Choose a possible card',list(labels),index=None,key=f'photo_choice_{i}')
-                        if picked:
+                        page_count=(len(filtered)+11)//12
+                        page=st.number_input('Gallery page',min_value=1,max_value=page_count,value=1,step=1,key=f'page_{i}')
+                        page_cards=filtered[(page-1)*12:page*12]
+                        st.caption('Tap **Select this card** below the matching picture. You do not need to use a dropdown.')
+                        for offset in range(0,len(page_cards),3):
+                            columns=st.columns(3)
+                            for col,c in zip(columns,page_cards[offset:offset+3]):
+                                with col:
+                                    image=c.get('image')
+                                    if image and image.startswith('https://'):
+                                        st.image(image+'/low.webp',use_container_width=True)
+                                    else: st.caption('Image unavailable')
+                                    st.caption(f"{c.get('name','Unknown')} · #{c.get('localId','?')} · {c['id']}")
+                                    if st.button('Select this card',key=f'gallery_{i}_{c["id"]}',use_container_width=True):
+                                        st.session_state[f'photo_selected_{i}']=c['id']
+                        picked_id=st.session_state.get(f'photo_selected_{i}')
+                        if picked_id:
                             try:
-                                preview=get_card(labels[picked])
-                                st.write('**Set:**',(preview.get('set') or {}).get('name','Unknown'))
-                                image=preview.get('image')
-                                if image and image.startswith('https://'): st.image(image+'/low.webp',width=200)
+                                preview=get_card(picked_id)
+                                st.success(f"Selected: {preview.get('name','Card')} · {(preview.get('set') or {}).get('name','Unknown set')} · #{preview.get('localId','?')}")
                                 if st.button('✅ Confirm and add to bundle',key=f'add_bundle_{i}'):
                                     cm=(preview.get('pricing') or {}).get('cardmarket') or {}
                                     eur=next((float(cm[k]) for k in ('avg30','trend','avg7','avg') if isinstance(cm.get(k),(int,float)) and cm[k]>0),None)
                                     st.session_state.bundle.append({'name':preview.get('name','Unknown'),'id':preview.get('id',''),'set':(preview.get('set') or {}).get('name',''),'eur':eur})
                                     st.success('Added to bundle estimate.')
-                            except (requests.RequestException,ValueError): st.error('Could not load card preview.')
+                            except (requests.RequestException,ValueError): st.error('Could not load card details.')
                     else: st.warning('No cards match those filters. Clear or adjust them.')
             except Exception as e:
                 st.error('Could not read this image. Try a clear JPG or PNG, ideally cropped to one card.')
