@@ -1,1 +1,1 @@
-tesseracr-ocr
+tesseract-ocr
