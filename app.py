@@ -6,7 +6,7 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="Nicki's Pokémon Bargain Hunter", page_icon="🎴")
-st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4.2</p></div>',unsafe_allow_html=True)
+st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 4.3</p></div>',unsafe_allow_html=True)
 st.info('NEW: Upload screenshots, inspect OCR clues and confirm card matches. Bundle estimates are provisional. No automatic Vinted monitoring.')
 if 'watchlist' not in st.session_state: st.session_state.watchlist=[]
 if 'selected' not in st.session_state: st.session_state.selected=None
@@ -79,6 +79,26 @@ if photos:
                             try:
                                 preview=get_card(picked_id)
                                 st.success(f"Selected: {preview.get('name','Card')} · {(preview.get('set') or {}).get('name','Unknown set')} · #{preview.get('localId','?')}")
+                                st.markdown('#### ⚡ Instant bargain check')
+                                cm_live=(preview.get('pricing') or {}).get('cardmarket') or {}
+                                variant_live=st.selectbox('Price variant',['Standard / non-holo','Holo'],key=f'instant_variant_{i}')
+                                suffix_live='-holo' if variant_live=='Holo' else ''
+                                options_live=[(label,float(cm_live[key])) for label,key in [('30-day average','avg30'+suffix_live),('Trend','trend'+suffix_live),('7-day average','avg7'+suffix_live)] if isinstance(cm_live.get(key),(int,float)) and cm_live[key]>0]
+                                if options_live:
+                                    choice_live=st.selectbox('Market reference',list(range(len(options_live))),format_func=lambda j:f'{options_live[j][0]}: €{options_live[j][1]:.2f}',key=f'instant_ref_{i}')
+                                    fx_live=st.number_input('EUR to GBP (check current rate)',min_value=0.01,max_value=2.0,value=0.85,step=0.01,key=f'instant_fx_{i}')
+                                    asking_live=st.number_input('Vinted asking price (£)',min_value=0.,value=10.,step=.5,key=f'instant_ask_{i}')
+                                    shipping_live=st.number_input('Postage and buyer fees (£)',min_value=0.,value=5.,step=.5,key=f'instant_fees_{i}')
+                                    guide_live=round(options_live[choice_live][1]*fx_live,2)
+                                    cost_live=round(asking_live+shipping_live,2)
+                                    discount_live=100*(guide_live-cost_live)/guide_live if guide_live>0 else 0
+                                    rating_live='🔥 Exceptional' if discount_live>=50 else '💚 Great bargain' if discount_live>=35 else '👍 Worth considering' if discount_live>=20 else '🟡 Small saving' if discount_live>=10 else '🔴 Not a bargain'
+                                    st.metric('Indicative market value',f'£{guide_live:.2f}')
+                                    st.metric('All-in Vinted cost',f'£{cost_live:.2f}')
+                                    st.success(f'{rating_live} · {discount_live:.1f}% below guide') if discount_live>=20 else st.info(f'{rating_live} · {discount_live:.1f}% below guide')
+                                    st.caption(f'Cardmarket updated: {cm_live.get("updated","unknown")}. GBP rate is manual, default illustrative. Check condition, variant, authenticity and UK sold prices.')
+                                else:
+                                    st.warning('No price guide for this variant. Use the manual bargain checker below.')
                                 if st.button('✅ Confirm and add to bundle',key=f'add_bundle_{i}'):
                                     cm=(preview.get('pricing') or {}).get('cardmarket') or {}
                                     eur=next((float(cm[k]) for k in ('avg30','trend','avg7','avg') if isinstance(cm.get(k),(int,float)) and cm[k]>0),None)
