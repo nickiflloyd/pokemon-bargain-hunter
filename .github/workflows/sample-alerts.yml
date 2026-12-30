@@ -1,0 +1,41 @@
+name: Pokemon Sample Alert Scheduler
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: pokemon-sample-alerts
+  cancel-in-progress: false
+
+jobs:
+  sample-alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Process synthetic alerts
+        env:
+          ENABLE_DEMO_ALERTS: ${{ secrets.ENABLE_DEMO_ALERTS }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scheduled_alerts.py
+      - name: Persist demo alert IDs
+        run: |
+          if ! git diff --quiet -- demo_alert_state.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add demo_alert_state.json
+            git commit -m "Record sent synthetic Pokemon alerts [skip ci]"
+            git push
+          else
+            echo "No state changes"
+          fi
