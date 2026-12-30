@@ -2,6 +2,9 @@
   "instant_sent": [
     "DEMO-001"
   ],
-  "daily_sent": [],
-  "last_roundup_date": ""
+  "daily_sent": [
+    "DEMO-002",
+    "DEMO-003"
+  ],
+  "last_roundup_date": "2026-12-30"
 }
