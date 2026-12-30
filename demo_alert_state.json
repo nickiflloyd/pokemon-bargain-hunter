@@ -1,5 +1,7 @@
 {
-  "instant_sent": [],
+  "instant_sent": [
+    "DEMO-001"
+  ],
   "daily_sent": [],
   "last_roundup_date": ""
 }
