@@ -1,12 +1,14 @@
+
 import csv, io, re, hmac
 from PIL import Image, ImageOps
 import pytesseract
+from alert_engine import SAMPLES, classify, instant_candidates, daily_candidates, instant_message, daily_message
 from urllib.parse import urlparse
 import requests
 import streamlit as st
 
 st.set_page_config(page_title="Nicki's Pokémon Bargain Hunter", page_icon="🎴")
-st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 5 (Telegram test)</p></div>',unsafe_allow_html=True)
+st.markdown('<div style="background:#263b88;color:white;border-radius:18px;padding:22px"><h1 style="color:white">🎴 Pokémon Bargain Hunter ⚡</h1><p>Nicki’s collecting companion · Version 5.1 (sample alert engine)</p></div>',unsafe_allow_html=True)
 st.info('NEW: Upload screenshots, inspect OCR clues and confirm card matches. Bundle estimates are provisional. No automatic Vinted monitoring.')
 if 'watchlist' not in st.session_state: st.session_state.watchlist=[]
 if 'selected' not in st.session_state: st.session_state.selected=None
@@ -265,4 +267,39 @@ else:
                     else: st.error('Telegram rejected the message. Check the chat ID and that you started the bot.')
                 except (requests.RequestException,ValueError): st.error('Message could not be sent. Check the chat ID, token and bot conversation.')
     elif entered: st.error('Incorrect admin PIN.')
+st.divider()
+st.subheader('🧪 Sample listing alert engine')
+st.warning('DEMO MODE: All listings and market values below are fictional. This does not access Vinted or run automatically.')
+if 'demo_instant_sent' not in st.session_state: st.session_state.demo_instant_sent=set()
+if 'demo_daily_sent' not in st.session_state: st.session_state.demo_daily_sent=set()
+rows=classify(SAMPLES)
+for x in rows:
+    st.write(f"**{x['name']}** · £{x['total']:.2f} total · £{x['market_gbp']:.2f} guide · {x['discount']:.1f}% off · {x['tier'].upper()}")
+st.caption('High-confidence samples at 50%+ qualify for instant alerts; 35–49.9% for the daily roundup. Low-confidence identifications require review.')
+if token and admin_pin and chat_id and entered and hmac.compare_digest(entered,admin_pin):
+    def demo_send(text):
+        try:
+            resp=requests.post(f'https://api.telegram.org/bot{token}/sendMessage',json={'chat_id':chat_id,'text':text},timeout=12)
+            resp.raise_for_status()
+            return bool(resp.json().get('ok'))
+        except (requests.RequestException,ValueError): return False
+    if st.button('🔥 Send sample instant alerts',use_container_width=True):
+        pending=instant_candidates(SAMPLES,st.session_state.demo_instant_sent)
+        if not pending: st.info('All sample instant alerts have already been sent this session.')
+        for x in pending:
+            if demo_send(instant_message(x)):
+                st.session_state.demo_instant_sent.add(x['id'])
+                st.success(f"Demo alert sent: {x['name']}")
+            else: st.error('Telegram send failed; this listing remains unsent.')
+    if st.button('💚 Send sample daily roundup',use_container_width=True):
+        pending=daily_candidates(SAMPLES,st.session_state.demo_daily_sent)
+        if not pending: st.info('No new daily sample listings this session.')
+        elif demo_send(daily_message(pending)):
+            st.session_state.demo_daily_sent.update(x['id'] for x in pending)
+            st.success('Demo daily roundup sent to Telegram.')
+        else: st.error('Telegram send failed; roundup remains unsent.')
+    if st.button('↺ Reset sample alert history'):
+        st.session_state.demo_instant_sent=set();st.session_state.demo_daily_sent=set();st.rerun()
+else:
+    st.info('To send sample alerts, configure Telegram Secrets and enter your admin PIN in the Telegram section above.')
 st.caption('Unofficial fan-made tool. Not affiliated with Pokémon, TCGdex or Vinted.')
